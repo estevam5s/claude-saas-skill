@@ -1,0 +1,7 @@
+node_modules
+.DS_Store
+config.json
+plans.json
+plans.generated.json
+*.env
+.env*

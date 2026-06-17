@@ -1,0 +1,26 @@
+{
+  "appName": "meu-saas",
+  "siteUrl": "https://meu-saas.vercel.app",
+  "stripe": {
+    "secretKey": "rk_live_ou_sk_live_COLE_SUA_CHAVE_AQUI",
+    "trialDays": 7,
+    "currency": "brl",
+    "locale": "pt-BR"
+  },
+  "supabase": {
+    "accessToken": "sbp_COLE_SEU_TOKEN_AQUI",
+    "projectRef": "ref_do_projeto",
+    "schema": "public"
+  },
+  "webhook": {
+    "path": "/api/webhook",
+    "events": [
+      "checkout.session.completed",
+      "customer.subscription.created",
+      "customer.subscription.updated",
+      "customer.subscription.deleted",
+      "invoice.payment_failed",
+      "charge.refunded"
+    ]
+  }
+}
