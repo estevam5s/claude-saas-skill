@@ -11,6 +11,14 @@ Você vai transformar o projeto atual em um **SaaS funcional de ponta a ponta**,
 1. Analise o projeto atual: stack, rotas, auth, banco, e o que já existe de billing.
 2. **Leia `doc/historico.txt`** (histórico completo do projeto) se existir, para entender decisões e estado atual.
 3. **Leia `plano-preco.md`** se existir; senão você vai gerá-lo (passo 1).
+4. **Defina a CATEGORIA do SaaS** (ex.: CRM, Educação, Financeiro, Produtividade, Ferramentas, Segurança, Marketing, Jurídico, Gestão). Registre em `config.json` (`"category"`) e use-a para **organizar/agrupar os SaaS por categoria** em qualquer listagem, vitrine ou relatório.
+
+## 0.5. Conta Stripe (escolha + ANUNCIE) — obrigatório
+A skill é **multi-conta**. ANTES de criar qualquer produto/preço/webhook:
+1. Liste as contas disponíveis em `stripe.accounts` (de `config.json`).
+2. **Diga ao usuário qual conta e qual chave (mascarada) será usada** e em que **modo** (LIVE/TEST). Ex.: "Vou usar a conta **Linkium** [linkium] · TEST · chave `sk_test_51Ti…2bC1`".
+3. Escolha com `--account=<nome>` ou `SAAS_ACCOUNT=<nome>` (senão usa `stripe.defaultAccount`). Os scripts já imprimem `🏦 Conta Stripe: …` no início — confirme que é a conta certa antes de seguir.
+4. **Separe as empresas**: cada empresa/cliente tem sua própria conta Stripe; nunca misture produtos de empresas diferentes na mesma conta.
 
 ## 1. Planos + análise de mercado → `plano-preco.md`
 Gere/atualize um **`plano-preco.md` bem completo** com **5 planos**:
@@ -27,11 +35,11 @@ Regras:
 Depois, traduza os planos para `.claude/skills/saas/plans.json` (slug/name/description/billingType/monthlyPrice/yearlyPrice/lifetimePrice/includedUsers/highlight/sortOrder/cta/limits/features).
 
 ## 2. Stripe (via skill) — produtos, preços, webhook
-Preencha `.claude/skills/saas/config.json` (a partir de `config.example.json`) com a API key da Stripe, o token do Supabase, o projectRef e o siteUrl. Então rode:
+Preencha `.claude/skills/saas/config.json` (a partir de `config.example.json`) com as contas Stripe (`stripe.accounts`), o token do Supabase, o projectRef e o siteUrl. Então rode (informando a conta certa):
 ```bash
 cd .claude/skills/saas
-node scripts/verify.mjs        # valida chaves/escopos
-node scripts/setup-stripe.mjs  # cria produtos + preços (mensal + anual -20% + vitalício) + webhook
+node scripts/verify.mjs --account=<empresa>        # valida chaves/escopos + anuncia a conta
+node scripts/setup-stripe.mjs --account=<empresa>  # cria produtos + preços (mensal + anual -20% + vitalício) + webhook
 ```
 - Crie de fato os **produtos e preços na Stripe** (mensal e anual; vitalício como pagamento único).
 - Configure o **webhook** apontando para `{siteUrl}/api/webhook`. Guarde o `STRIPE_WEBHOOK_SECRET`.

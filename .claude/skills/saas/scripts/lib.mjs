@@ -6,17 +6,94 @@ import { dirname, join } from 'node:path'
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const ROOT = join(HERE, '..')
 
+// Parser simples de .env (KEY=VALUE, ignora comentários e linhas vazias).
+function parseEnv(text) {
+  const out = {}
+  for (const raw of text.split('\n')) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    const i = line.indexOf('=')
+    if (i < 0) continue
+    out[line.slice(0, i).trim()] = line.slice(i + 1).trim().replace(/^["']|["']$/g, '')
+  }
+  return out
+}
+
+// Monta o cfg a partir de um .env (procura no ROOT da skill e no cwd do projeto).
+function configFromEnv() {
+  for (const dir of [ROOT, process.cwd()]) {
+    const p = join(dir, '.env')
+    if (!existsSync(p)) continue
+    const e = parseEnv(readFileSync(p, 'utf8'))
+    if (!e.STRIPE_SECRET_KEY || !e.SUPABASE_ACCESS_TOKEN) continue
+    return {
+      appName: e.APP_NAME || 'meu-saas',
+      siteUrl: e.SITE_URL || 'https://meu-saas.vercel.app',
+      stripe: { secretKey: e.STRIPE_SECRET_KEY, trialDays: Number(e.TRIAL_DAYS || 7), currency: e.CURRENCY || 'brl', locale: e.LOCALE || 'pt-BR' },
+      supabase: { url: e.SUPABASE_URL, anonKey: e.SUPABASE_ANON_KEY, serviceRole: e.SUPABASE_SERVICE_ROLE, accessToken: e.SUPABASE_ACCESS_TOKEN, schema: 'public' },
+      admin: { email: e.ADMIN_EMAIL, password: e.ADMIN_PASSWORD },
+      allowedOrigins: e.ALLOWED_ORIGINS || '',
+      webhook: { path: '/api/webhook', events: ['checkout.session.completed', 'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted', 'invoice.paid', 'invoice.payment_succeeded', 'invoice.payment_failed', 'charge.refunded'] },
+    }
+  }
+  return null
+}
+
 export function loadConfig() {
   const p = join(ROOT, 'config.json')
-  if (!existsSync(p)) {
-    fail(`config.json não encontrado. Copie config.example.json → config.json e preencha (Stripe key + Supabase token).`)
+  // 1) config.json tem prioridade; 2) senão, monta a partir do .env.
+  let cfg
+  if (existsSync(p)) {
+    cfg = JSON.parse(readFileSync(p, 'utf8'))
+  } else {
+    cfg = configFromEnv()
+    if (!cfg) fail('Nem config.json nem .env encontrados. Copie .env.example → .env (ou config.example.json → config.json) e preencha as chaves.')
   }
-  const cfg = JSON.parse(readFileSync(p, 'utf8'))
-  if (!cfg.stripe?.secretKey || cfg.stripe.secretKey.includes('COLE')) fail('config.json: stripe.secretKey não preenchida.')
+  // aceita conta única (stripe.secretKey) OU multi-conta (stripe.accounts)
+  const hasSingle = cfg.stripe?.secretKey && !cfg.stripe.secretKey.includes('COLE')
+  const hasMulti = cfg.stripe?.accounts && Object.keys(cfg.stripe.accounts).length > 0
+  if (!hasSingle && !hasMulti) fail('config.json: defina stripe.secretKey OU stripe.accounts.')
   if (!cfg.supabase?.accessToken || cfg.supabase.accessToken.includes('COLE')) fail('config.json: supabase.accessToken não preenchido.')
-  if (!cfg.supabase?.projectRef || cfg.supabase.projectRef.includes('ref_do')) fail('config.json: supabase.projectRef não preenchido.')
+  // projectRef pode ser derivado da supabase.url (https://<ref>.supabase.co)
+  if ((!cfg.supabase.projectRef || cfg.supabase.projectRef.includes('ref_do')) && cfg.supabase.url) {
+    const m = String(cfg.supabase.url).match(/https?:\/\/([a-z0-9]+)\.supabase\.co/i)
+    if (m) cfg.supabase.projectRef = m[1]
+  }
+  if (!cfg.supabase?.projectRef || cfg.supabase.projectRef.includes('ref_do')) fail('config.json: informe supabase.url (ou supabase.projectRef).')
+  if (!cfg.supabase.url) cfg.supabase.url = `https://${cfg.supabase.projectRef}.supabase.co`
   if (!cfg.siteUrl) fail('config.json: siteUrl não preenchido.')
   return cfg
+}
+
+// Mascara uma chave para exibição segura (nunca imprima a chave inteira).
+export function maskKey(k = '') {
+  if (!k) return '(vazia)'
+  return k.length <= 16 ? k.slice(0, 6) + '…' : `${k.slice(0, 12)}…${k.slice(-4)}`
+}
+
+// Resolve QUAL conta Stripe usar (multi-conta) e devolve {name,label,secretKey,publishableKey,mode}.
+// Ordem: argumento explícito → env SAAS_ACCOUNT → --account=<n> no argv → stripe.defaultAccount → 1ª conta.
+// Compatível com config de conta única (stripe.secretKey).
+export function resolveStripeAccount(cfg, name) {
+  const s = cfg.stripe || {}
+  if (!s.accounts || Object.keys(s.accounts).length === 0) {
+    const secretKey = s.secretKey
+    if (!secretKey) fail('config.json: nenhuma conta Stripe configurada.')
+    return { name: 'default', label: '(conta única)', secretKey, publishableKey: s.publishableKey, mode: secretKey.includes('_test_') ? 'test' : 'live' }
+  }
+  const argAcct = (process.argv.find((a) => a.startsWith('--account=')) || '').split('=')[1]
+  const pick = name || process.env.SAAS_ACCOUNT || argAcct || s.defaultAccount || Object.keys(s.accounts)[0]
+  const a = s.accounts[pick]
+  if (!a) fail(`Conta Stripe "${pick}" não existe. Disponíveis: ${Object.keys(s.accounts).join(', ')}.`)
+  if (!a.secretKey || a.secretKey.includes('COLE')) fail(`config.json: stripe.accounts.${pick}.secretKey não preenchida.`)
+  return { name: pick, label: a.label || pick, secretKey: a.secretKey, publishableKey: a.publishableKey, mode: a.mode || (a.secretKey.includes('_test_') ? 'test' : 'live') }
+}
+
+// Imprime de forma padronizada qual conta/chave está sendo usada (transparência).
+export function announceAccount(acct) {
+  const tag = acct.mode === 'test' ? 'TEST 🧪' : 'LIVE 🔴'
+  console.log(`\n🏦 Conta Stripe: ${acct.label} [${acct.name}] · ${tag}`)
+  console.log(`   chave: ${maskKey(acct.secretKey)}${acct.publishableKey ? ' · pub: ' + maskKey(acct.publishableKey) : ''}\n`)
 }
 
 export function loadPlans() {

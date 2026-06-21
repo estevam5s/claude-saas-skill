@@ -1,17 +1,25 @@
 // Cria produtos, preços e webhook no Stripe. Idempotente por metadata.plan_slug.
 // Gera plans.generated.json (planos + price IDs) e imprime o STRIPE_WEBHOOK_SECRET.
-import { loadConfig, loadPlans, saveJson, stripe, step, ok, info, fail } from './lib.mjs'
+import { loadConfig, loadPlans, saveJson, resolveStripeAccount, announceAccount, stripe, step, ok, info, fail } from './lib.mjs'
 
 const cfg = loadConfig()
 const { plans, from } = loadPlans()
-const sk = cfg.stripe.secretKey
+const acctCfg = resolveStripeAccount(cfg)
+announceAccount(acctCfg)
+const sk = acctCfg.secretKey
 const currency = cfg.stripe.currency || 'brl'
 info(`Usando planos de ${from} (${plans.length})`)
 
-// Procura produto existente por metadata.plan_slug (evita duplicar em re-runs)
+// Procura produto existente por metadata.plan_slug **escopado pelo app** (evita reusar
+// produtos de OUTRO SaaS na mesma conta Stripe que usem o mesmo slug, ex.: starter/pro).
+const APP = cfg.appName || 'saas'
 async function findProduct(slug) {
-  const r = await stripe(sk, 'GET', `/products/search?query=${encodeURIComponent(`metadata['plan_slug']:'${slug}' AND active:'true'`)}`)
-  return r.data?.[0] || null
+  // 1) busca indexada (rápida, mas eventualmente consistente — pode não ver produto recém-criado)
+  const r = await stripe(sk, 'GET', `/products/search?query=${encodeURIComponent(`metadata['plan_slug']:'${slug}' AND metadata['app']:'${APP}' AND active:'true'`)}`)
+  if (r.data?.[0]) return r.data[0]
+  // 2) fallback: varredura da lista (não tem lag de índice) — evita duplicar em re-runs na mesma sessão
+  const list = await stripe(sk, 'GET', '/products?active=true&limit=100')
+  return (list.data || []).find((p) => p.metadata?.plan_slug === slug && p.metadata?.app === APP) || null
 }
 
 async function ensureProduct(plan) {
